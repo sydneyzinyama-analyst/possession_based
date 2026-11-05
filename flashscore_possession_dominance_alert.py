@@ -41,59 +41,36 @@ TEAM_SAMPLE_MATCHES = 6
 TELEGRAM_SEND_INTERVAL_SEC = float(os.getenv("TELEGRAM_SEND_INTERVAL_SEC", "1.1"))
 
 
-# ---------------- HOME EDGE SIGNAL ----------------
-# Alerts when the home side's own recent averages are ahead of the
-# away side's own recent averages in possession, goals AND shots — all
-# three, each by a noticeable gap. Not a "dominance" claim, just a
-# clear edge. Compares each team's own "for" averages directly (home's
-# possession vs away's possession, etc.).
-#
-# NOTE: these gaps are a reasonable starting point, not checked against
-# real results yet.
-
-# Both teams need a full sample of finished matches before the signal
-# will judge them.
-MIN_SAMPLE_MATCHES = TEAM_SAMPLE_MATCHES
-
-# Minimum gap (home avg minus away avg) for each stat.
-MIN_POSSESSION_GAP = 5.0   # percentage points
-MIN_GOALS_GAP = 0.4        # goals per game
-MIN_SHOTS_GAP = 3.0        # shots per game
-
-HOME_EDGE_STATS = (
-    ("Possession", "avg_possession", MIN_POSSESSION_GAP, "%"),
-    ("Goals", "avg_goals", MIN_GOALS_GAP, ""),
-    ("Shots", "avg_shots_for", MIN_SHOTS_GAP, ""),
-)
+# ---------------- GOALS SIGNAL ----------------
+# Alerts when the home team averages MORE than MIN_HOME_GOALS scored
+# per game and the away team averages LESS than MAX_AWAY_GOALS scored
+# per game (each team's own last TEAM_SAMPLE_MATCHES matches).
+MIN_HOME_GOALS = 2.0
+MAX_AWAY_GOALS = 1.0
 
 
-def evaluate_home_edge_signal(home, away, home_data, away_data):
+def evaluate_goals_signal(home, away, home_data, away_data):
     """
-    Returns a Telegram-ready header if the home side is ahead of the
-    away side by at least the minimum gap in every HOME_EDGE_STATS
-    stat, or None otherwise (including missing data or a thin sample).
+    Returns a Telegram-ready header if the home team scores more than
+    MIN_HOME_GOALS per game and the away team scores less than
+    MAX_AWAY_GOALS per game, or None otherwise (including missing data).
     """
-    if (
-        (home_data or {}).get("matches", 0) < MIN_SAMPLE_MATCHES
-        or (away_data or {}).get("matches", 0) < MIN_SAMPLE_MATCHES
-    ):
+    h = (home_data or {}).get("avg_goals")
+    a = (away_data or {}).get("avg_goals")
+    if h is None or a is None:
         return None
-
-    rows = []
-    for label, key, min_gap, suffix in HOME_EDGE_STATS:
-        h, a = home_data.get(key), away_data.get(key)
-        if h is None or a is None or h - a < min_gap:
-            return None
-        rows.append(f"✅ {label}: {h:g}{suffix} vs {a:g}{suffix} (+{h - a:.1f})")
+    if h <= MIN_HOME_GOALS or a >= MAX_AWAY_GOALS:
+        return None
 
     home_esc = _escape_markdown(home)
     away_esc = _escape_markdown(away)
 
     lines = [
-        f"🏠 *Home edge: {home_esc} ahead of {away_esc}*",
+        f"🎯 *Goals signal: {home_esc} vs {away_esc}*",
         f"(own averages, last {TEAM_SAMPLE_MATCHES} matches)",
+        f"✅ {home_esc} scoring {h:g} per game (> {MIN_HOME_GOALS:g})",
+        f"✅ {away_esc} scoring {a:g} per game (< {MAX_AWAY_GOALS:g})",
     ]
-    lines += rows
     return "\n".join(lines)
 
 
@@ -653,13 +630,13 @@ def main():
                         log.error(f"Away team analysis failed: {e}")
                         away_data = None
 
-                    edge_msg = evaluate_home_edge_signal(home, away, home_data, away_data)
-                    if not edge_msg:
-                        log.info("No home edge — not alerting.")
+                    signal_msg = evaluate_goals_signal(home, away, home_data, away_data)
+                    if not signal_msg:
+                        log.info("Goals signal not met — not alerting.")
                         continue
 
-                    msg = edge_msg + "\n\n" + build_match_message(match, home_data, away_data, m_url)
-                    log.info("MATCH STATS (home edge):\n" + msg)
+                    msg = signal_msg + "\n\n" + build_match_message(match, home_data, away_data, m_url)
+                    log.info("MATCH STATS (goals signal):\n" + msg)
                     scraper.send_telegram_message(msg, BOT_TOKEN, CHAT_ID)
                     sent_count += 1
 
