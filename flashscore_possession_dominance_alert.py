@@ -41,39 +41,6 @@ TEAM_SAMPLE_MATCHES = 6
 TELEGRAM_SEND_INTERVAL_SEC = float(os.getenv("TELEGRAM_SEND_INTERVAL_SEC", "1.1"))
 
 
-# ---------------- GOALS SIGNAL ----------------
-# Alerts when the home team averages MORE than MIN_HOME_GOALS scored
-# per game and the away team averages LESS than MAX_AWAY_GOALS scored
-# per game (each team's own last TEAM_SAMPLE_MATCHES matches).
-MIN_HOME_GOALS = 2.0
-MAX_AWAY_GOALS = 1.0
-
-
-def evaluate_goals_signal(home, away, home_data, away_data):
-    """
-    Returns a Telegram-ready header if the home team scores more than
-    MIN_HOME_GOALS per game and the away team scores less than
-    MAX_AWAY_GOALS per game, or None otherwise (including missing data).
-    """
-    h = (home_data or {}).get("avg_goals")
-    a = (away_data or {}).get("avg_goals")
-    if h is None or a is None:
-        return None
-    if h <= MIN_HOME_GOALS or a >= MAX_AWAY_GOALS:
-        return None
-
-    home_esc = _escape_markdown(home)
-    away_esc = _escape_markdown(away)
-
-    lines = [
-        f"🎯 *Goals signal: {home_esc} vs {away_esc}*",
-        f"(own averages, last {TEAM_SAMPLE_MATCHES} matches)",
-        f"✅ {home_esc} scoring {h:g} per game (> {MIN_HOME_GOALS:g})",
-        f"✅ {away_esc} scoring {a:g} per game (< {MAX_AWAY_GOALS:g})",
-    ]
-    return "\n".join(lines)
-
-
 # ---------------- JOB STATUS TELEGRAM ----------------
 def send_job_status(message, bot_token, chat_id):
     try:
@@ -174,7 +141,7 @@ class ThreeSixtyFiveScoresScraper:
         return None
 
     # ---------------- DISCOVERY ----------------
-    def discover_matches(self, target_count, date_str=None, only_upcoming=False):
+    def discover_matches(self, target_count, date_str=None):
         if date_str is None:
             date_str = time.strftime("%d/%m/%Y")
 
@@ -192,16 +159,11 @@ class ThreeSixtyFiveScoresScraper:
         )
 
         matches = []
-        skipped_not_upcoming = 0
 
         if data and data.get("games"):
             for g in data["games"]:
                 if len(matches) >= target_count:
                     break
-
-                if only_upcoming and g.get("statusGroup") != 2:
-                    skipped_not_upcoming += 1
-                    continue
 
                 home = g.get("homeCompetitor") or {}
                 away = g.get("awayCompetitor") or {}
@@ -221,11 +183,6 @@ class ThreeSixtyFiveScoresScraper:
         log.info(
             f"discover_matches: found {len(matches)}/{target_count} "
             f"for {date_str}, {time.time()-t0:.1f}s"
-            + (
-                f", skipped {skipped_not_upcoming} already-started/finished"
-                if only_upcoming
-                else ""
-            )
         )
         return matches
 
@@ -582,8 +539,8 @@ def main():
     try:
         scraper = ThreeSixtyFiveScoresScraper()
 
-        matches = scraper.discover_matches(TARGET_COUNT, only_upcoming=True)
-        log.info(f"Found {len(matches)} upcoming matches total")
+        matches = scraper.discover_matches(TARGET_COUNT)
+        log.info(f"Found {len(matches)} matches total")
 
         batch_matches = matches[START:START + LIMIT]
         log.info(
@@ -630,13 +587,8 @@ def main():
                         log.error(f"Away team analysis failed: {e}")
                         away_data = None
 
-                    signal_msg = evaluate_goals_signal(home, away, home_data, away_data)
-                    if not signal_msg:
-                        log.info("Goals signal not met — not alerting.")
-                        continue
-
-                    msg = signal_msg + "\n\n" + build_match_message(match, home_data, away_data, m_url)
-                    log.info("MATCH STATS (goals signal):\n" + msg)
+                    msg = build_match_message(match, home_data, away_data, m_url)
+                    log.info("MATCH STATS:\n" + msg)
                     scraper.send_telegram_message(msg, BOT_TOKEN, CHAT_ID)
                     sent_count += 1
 
